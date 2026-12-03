@@ -56,6 +56,43 @@ jobs:
           # gradle.properties contains a machine specific org.gradle.java.home, override it.
           .\gradlew.bat --no-daemon "-Dorg.gradle.java.home=$jbr" :Quba:bundle
 
+      - name: Test silent per-machine MSI install and uninstall
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem build -Filter *.msi | Select-Object -First 1
+          Write-Host "Testing $($msi.FullName)"
+
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $db = $installer.GetType().InvokeMember("OpenDatabase", "InvokeMethod", $null, $installer, @($msi.FullName, 0))
+          $view = $db.GetType().InvokeMember("OpenView", "InvokeMethod", $null, $db, @("SELECT Property, Value FROM Property"))
+          $view.GetType().InvokeMember("Execute", "InvokeMethod", $null, $view, $null) | Out-Null
+          $props = @{}
+          while ($rec = $view.GetType().InvokeMember("Fetch", "InvokeMethod", $null, $view, $null)) {
+            $props[$rec.StringData(1)] = $rec.StringData(2)
+          }
+          $view.GetType().InvokeMember("Close", "InvokeMethod", $null, $view, $null) | Out-Null
+          foreach ($k in "ProductName","ProductVersion","ProductCode","UpgradeCode","ALLUSERS","MSIINSTALLPERUSER") {
+            Write-Host ("{0,-18} {1}" -f $k, $props[$k])
+          }
+          if ($props["ALLUSERS"] -ne "1") { throw "MSI is not per-machine (ALLUSERS=$($props['ALLUSERS']))" }
+
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart /l*v install.log"
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 50; throw "Install failed with $($p.ExitCode)" }
+
+          $exe = "$env:ProgramFiles\Quba\Quba.exe"
+          if (-not (Test-Path $exe)) { Get-ChildItem "$env:ProgramFiles" | Out-String | Write-Host; throw "$exe not found" }
+          Write-Host "Installed: $exe"
+
+          $entry = Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall |
+            Get-ItemProperty | Where-Object { $_.DisplayName -eq "Quba" }
+          if (-not $entry) { throw "No HKLM uninstall entry for Quba" }
+          Write-Host "HKLM uninstall entry: $($entry.PSChildName) $($entry.DisplayVersion)"
+
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x $($props['ProductCode']) /qn /norestart"
+          if ($p.ExitCode -ne 0) { throw "Uninstall failed with $($p.ExitCode)" }
+          if (Test-Path $exe) { throw "$exe still present after uninstall" }
+          Write-Host "Uninstall OK"
+
       - name: Upload installers
         uses: actions/upload-artifact@v4
         with:
