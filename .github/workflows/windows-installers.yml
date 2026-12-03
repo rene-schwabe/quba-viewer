@@ -2,7 +2,7 @@ name: Windows installers
 
 on:
   push:
-    branches: [ master, feature/msi-installer ]
+    branches: [ master ]
   pull_request:
   workflow_dispatch:
 
@@ -17,11 +17,11 @@ jobs:
       JBR_NAME: jbrsdk_jcef-21.0.6-windows-x64-b825.69
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Cache JetBrains Runtime
         id: jbr-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: jdk/${{ env.JBR_NAME }}
           key: ${{ env.JBR_NAME }}
@@ -46,7 +46,7 @@ jobs:
           "$($wix.FullName)\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           Write-Host "Using WiX from $($wix.FullName)"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
       - name: Build EXE, MSI and ZIP
         shell: pwsh
@@ -94,7 +94,7 @@ jobs:
           Write-Host "Uninstall OK"
 
       - name: Upload installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: quba-windows-x64
           path: |
