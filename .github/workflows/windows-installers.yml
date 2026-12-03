@@ -54,7 +54,7 @@ jobs:
           $jbr = (Resolve-Path "jdk/$env:JBR_NAME").Path
           $env:JAVA_HOME = $jbr
           # gradle.properties contains a machine specific org.gradle.java.home, override it.
-          .\gradlew.bat --no-daemon "-Dorg.gradle.java.home=$jbr" :manager:bundle
+          .\gradlew.bat --no-daemon "-Dorg.gradle.java.home=$jbr" :Quba:bundle
 
       - name: Upload installers
         uses: actions/upload-artifact@v4
