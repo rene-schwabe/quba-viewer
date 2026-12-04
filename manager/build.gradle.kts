@@ -874,6 +874,19 @@ tasks {
                         "${project.name}-${libs.versions.application.pkg.get()}-windows-${arch}.msi"
                     }
                 }
+
+                // PROTOTYPE (branch prototype/1x-upgrade): let the MSI replace per-machine Quba 1.x installs.
+                val arch = if (isArm64) "arm64" else "x64"
+                val msi = rootProject.layout.buildDirectory
+                    .file("${project.name}-${libs.versions.application.pkg.get()}-windows-${arch}.msi")
+                    .get().asFile
+                exec {
+                    commandLine(
+                        "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                        "-File", rootProject.file("share/windows/PROTOTYPE-add-1x-upgrade.ps1").absolutePath,
+                        msi.absolutePath,
+                    )
+                }
             }
         }
 

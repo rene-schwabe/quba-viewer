@@ -1,0 +1,107 @@
+# PROTOTYPE (throwaway, branch prototype/1x-upgrade):
+# Does the post-processed 2.x MSI replace Quba 1.x installations?
+name: PROTOTYPE 1.x upgrade
+
+on:
+  push:
+    branches: [ prototype/1x-upgrade ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prototype:
+    runs-on: windows-2022
+    env:
+      JBR_NAME: jbrsdk_jcef-21.0.6-windows-x64-b825.69
+      QUBA1X_URL: https://github.com/ZUGFeRD/quba-viewer/releases/download/v1.5.1/Quba.1.5.1.msi
+      QUBA1X_CODE: '{2BA91AE3-CA68-4A6F-9150-40BFE5B24C98}'
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache JetBrains Runtime
+        id: jbr-cache
+        uses: actions/cache@v6
+        with:
+          path: jdk/${{ env.JBR_NAME }}
+          key: ${{ env.JBR_NAME }}
+
+      - name: Download JetBrains Runtime with JCEF
+        if: steps.jbr-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path jdk | Out-Null
+          Invoke-WebRequest -Uri "https://cache-redirector.jetbrains.com/intellij-jbr/$env:JBR_NAME.tar.gz" -OutFile "jdk/$env:JBR_NAME.tar.gz"
+          tar -xzf "jdk/$env:JBR_NAME.tar.gz" -C jdk
+          Remove-Item "jdk/$env:JBR_NAME.tar.gz"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Build 2.x MSI (with 1.x Upgrade row)
+        shell: pwsh
+        run: |
+          $jbr = (Resolve-Path "jdk/$env:JBR_NAME").Path
+          $env:JAVA_HOME = $jbr
+          .\gradlew.bat --no-daemon "-Dorg.gradle.java.home=$jbr" :Quba:bundleWindowsMsi
+
+      - name: Download Quba 1.5.1 MSI
+        shell: pwsh
+        run: Invoke-WebRequest -Uri $env:QUBA1X_URL -OutFile quba-1.5.1.msi
+
+      - name: Test A - per-machine 1.x is replaced by 2.x MSI
+        shell: pwsh
+        run: |
+          . ./.github/workflows/PROTOTYPE-helpers.ps1
+          $msi2 = (Get-ChildItem build -Filter *.msi | Select-Object -First 1).FullName
+
+          Step "Install 1.5.1 per machine (ALLUSERS=1)"
+          Msi "/i quba-1.5.1.msi ALLUSERS=1 /qn /norestart /l*v a-1x.log"
+          Show-State
+          if ((Find-Quba | Where-Object { $_.ProductCode -eq $env:QUBA1X_CODE -and $_.Context -eq 4 }).Count -ne 1) { throw "1.5.1 is not installed per machine" }
+
+          Step "Install 2.x MSI over it"
+          Msi "/i `"$msi2`" /qn /norestart /l*v a-2x.log"
+          Show-State
+          Select-String -Path a-2x.log -Pattern 'QUBA1X_FOUND|RemoveExistingProducts|FindRelatedProducts' | Select-Object -First 15 | ForEach-Object { $_.Line }
+
+          $q = Find-Quba
+          if ($q | Where-Object { $_.ProductCode -eq $env:QUBA1X_CODE }) { throw "FAIL: 1.5.1 still registered" }
+          if (($q | Where-Object { $_.Version -like '2.*' -and $_.Context -eq 4 }).Count -ne 1) { throw "FAIL: 2.x not installed per machine" }
+          if (-not (Test-Path "$env:ProgramFiles\Quba\Quba.exe")) { throw "FAIL: Quba.exe missing" }
+          if (Test-Path "$env:ProgramFiles\Quba\resources\app.asar") { throw "FAIL: 1.x files left in Program Files\Quba" }
+          Write-Host "PASS A: per-machine 1.5.1 replaced by 2.x"
+
+          Step "Cleanup"
+          $code2 = ($q | Where-Object { $_.Version -like '2.*' }).ProductCode
+          Msi "/x $code2 /qn /norestart"
+          Show-State
+
+      - name: Test B - per-user 1.x stays, 2.x MSI still installs
+        shell: pwsh
+        run: |
+          . ./.github/workflows/PROTOTYPE-helpers.ps1
+          $msi2 = (Get-ChildItem build -Filter *.msi | Select-Object -First 1).FullName
+
+          Step "Install 1.5.1 with package defaults (per user)"
+          Msi "/i quba-1.5.1.msi /qn /norestart /l*v b-1x.log"
+          Show-State
+          if ((Find-Quba | Where-Object { $_.ProductCode -eq $env:QUBA1X_CODE -and $_.Context -ne 4 }).Count -ne 1) { throw "1.5.1 is not installed per user" }
+
+          Step "Install 2.x MSI"
+          Msi "/i `"$msi2`" /qn /norestart /l*v b-2x.log"
+          Show-State
+          Select-String -Path b-2x.log -Pattern 'QUBA1X_FOUND|RemoveExistingProducts' | Select-Object -First 10 | ForEach-Object { $_.Line }
+
+          $q = Find-Quba
+          if (-not ($q | Where-Object { $_.ProductCode -eq $env:QUBA1X_CODE -and $_.Context -ne 4 })) { throw "UNEXPECTED: per-user 1.5.1 was removed" }
+          if (-not ($q | Where-Object { $_.Version -like '2.*' -and $_.Context -eq 4 })) { throw "FAIL: 2.x not installed" }
+          Write-Host "PASS B: per-user 1.5.1 untouched (as documented), 2.x installed per machine"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: prototype-logs
+          path: '*.log'
